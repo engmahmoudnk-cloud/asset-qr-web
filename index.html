@@ -3,194 +3,110 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Asset QR Lookup</title>
-  <style>
-    body { font-family: Arial, sans-serif; margin: 16px; }
-    .wrap { max-width: 980px; margin: 0 auto; }
-    #reader { width: 100%; max-width: 520px; }
-    .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
-    .card { border: 1px solid #ddd; padding: 12px; border-radius: 10px; width: 100%; }
-    .muted { color: #666; font-size: 14px; }
-    .kv { display: grid; grid-template-columns: 220px 1fr; gap: 8px 12px; }
-    .k { font-weight: bold; }
-    input, button { padding: 10px; font-size: 16px; }
-    button { cursor: pointer; }
-    .warn { color: #8a5a00; }
-    .err { color: #b00020; }
-    .ok { color: #0a7a0a; }
-    code { word-break: break-word; }
-  </style>
-  <!-- QR library -->
-  <script src="https://unpkg.com/html5-qrcode"></script>
-</head>
-<body>
-  <div class="wrap">
-    <h2>Asset QR Lookup</h2>
-    <p class="muted">
-      Scan the QR code to display asset details. Note: camera access requires HTTPS hosting.
-    </p>
+  <title>Asset Tag QR Lookup</title>
+  <link rel="stylesheet" href="./styles.css" />
 
-    <div class="row">
-      <div class="card" style="max-width:560px;">
-        <h3>Scanner</h3>
-        <div id="reader"></div>
-        <p id="scanStatus" class="muted"></p>
+  <!-- QR scanner -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.10/html5-qrcode.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+
+<body>
+  <header class="wrap">
+    <h1>Asset Tag QR Lookup</h1>
+    <p class="muted">
+      Scan a QR code (it must encode the <span class="mono">FULL UNIQUE ASSET TAG</span>) or search manually.
+    </p>
+  </header>
+
+  <main class="wrap grid">
+    <section class="card">
+      <h2>Scan</h2>
+
+      <div id="httpsWarning" class="callout hidden">
+        <b>Camera needs HTTPS.</b>
+        <div class="small">Open this app via GitHub Pages (<span class="mono">https://…github.io/…</span>), not <span class="mono">file://</span> or <span class="mono">http://</span>.</div>
       </div>
 
-      <div class="card" style="flex:1;">
-        <h3>Result</h3>
+      <div id="browserWarning" class="callout hidden">
+        <b>In-app browser detected.</b>
+        <div class="small">If camera permission doesn't appear, open this link in Safari/Chrome (not WhatsApp/Teams in-app browser).</div>
+      </div>
 
-        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-          <input id="manualTag" type="text" placeholder="Or paste FULL UNIQUE ASSET TAG here..." style="flex:1; min-width:260px;">
-          <button id="btnFind">Find</button>
-          <button id="btnClear">Clear</button>
+      <div class="row">
+        <label class="label" for="cameraSelect">Camera</label>
+        <select id="cameraSelect"></select>
+      </div>
+
+      <div class="row actions">
+        <button id="permBtn" class="secondary">Request Camera Permission</button>
+        <button id="startBtn" class="primary">Start Scan</button>
+      </div>
+
+      <div class="row actions">
+        <button id="stopBtn" class="secondary" disabled>Stop</button>
+        <button id="testBtn" class="secondary">Test Lookup (Paste)</button>
+      </div>
+
+      <div id="qr-reader" class="reader"></div>
+
+      <div class="row">
+        <div class="label">Scanned code</div>
+        <div id="scannedText" class="mono box">—</div>
+      </div>
+
+      <div class="row">
+        <label class="label" for="manualInput">Manual search</label>
+        <input id="manualInput" class="input mono" placeholder="Paste FULL UNIQUE ASSET TAG here..." />
+      </div>
+
+      <div class="row actions">
+        <button id="searchBtn" class="primary">Search</button>
+        <button id="clearBtn" class="secondary">Clear</button>
+      </div>
+
+      <p id="status" class="muted small">Loading data…</p>
+
+      <details class="help">
+        <summary>Camera troubleshooting</summary>
+        <ul>
+          <li><b>Use the GitHub Pages HTTPS link</b> (lock icon in address bar).</li>
+          <li>Allow camera permission in your browser settings.</li>
+          <li>Avoid in-app browsers; open in Safari/Chrome.</li>
+          <li>If permission was blocked previously, reset site permissions and reload.</li>
+        </ul>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Result</h2>
+
+      <div id="noResult" class="muted">
+        No record loaded yet. Scan a code or search.
+      </div>
+
+      <div id="result" class="hidden">
+        <div class="row">
+          <div class="label">FULL UNIQUE ASSET TAG</div>
+          <div id="tagValue" class="mono box"></div>
         </div>
 
-        <div id="resultBox" class="muted">No scan yet.</div>
+        <div class="row">
+          <div class="label">QR CODE (generated)</div>
+          <div class="box">
+            <img id="qrPreview" alt="QR code" />
+          </div>
+        </div>
+
+        <table class="table" id="resultTable">
+          <tbody></tbody>
+        </table>
       </div>
-    </div>
-  </div>
+    </section>
+  </main>
 
-  <script>
-    const DATA_URL = "./assets.json";
-    const TAG_FIELD = "FULL UNIQUE ASSET TAG";
-
-    const FIELDS_TO_SHOW = [
-      "FULL UNIQUE ASSET TAG",
-      "Qty.",
-      "code",
-      "Building Name",
-      "Building Area",
-      "Floor Name",
-      "Space/Room Name",
-      "Asset Packaging"
-    ];
-
-    let assetIndex = new Map(); // tag -> row object
-    let lastDecoded = "";
-
-    function normalizeTag(s) {
-      return (s ?? "").toString().trim();
-    }
-
-    function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, c => ({
-        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"
-      }[c]));
-    }
-
-    function renderResult(row, decodedTag) {
-      const box = document.getElementById("resultBox");
-
-      if (!decodedTag) {
-        box.innerHTML = `<span class="muted">No scan yet.</span>`;
-        return;
-      }
-
-      if (!row) {
-        box.innerHTML = `
-          <div class="err"><b>Not found</b></div>
-          <div class="muted">Scanned tag:</div>
-          <div><code>${escapeHtml(decodedTag)}</code></div>
-          <p class="warn muted">
-            Check that the QR encodes the exact FULL UNIQUE ASSET TAG (spacing/case), and that it exists in assets.json.
-          </p>
-        `;
-        return;
-      }
-
-      const kv = FIELDS_TO_SHOW
-        .filter(k => row[k] !== undefined && row[k] !== null && row[k] !== "")
-        .map(k => `<div class="k">${escapeHtml(k)}</div><div>${escapeHtml(String(row[k]))}</div>`)
-        .join("");
-
-      box.innerHTML = `
-        <div class="ok"><b>Match found</b></div>
-        <div class="kv" style="margin-top:10px;">${kv}</div>
-      `;
-    }
-
-    function lookup(tag) {
-      const t = normalizeTag(tag);
-      lastDecoded = t;
-      document.getElementById("manualTag").value = t;
-
-      // If the QR is a URL, try extracting ?tag= or ?asset=
-      let finalTag = t;
-      try {
-        if (t.startsWith("http://") || t.startsWith("https://")) {
-          const u = new URL(t);
-          const qp = u.searchParams.get("tag") || u.searchParams.get("asset") || "";
-          if (qp) finalTag = normalizeTag(qp);
-        }
-      } catch (_) {}
-
-      renderResult(assetIndex.get(finalTag), finalTag);
-    }
-
-    async function loadData() {
-      const r = await fetch(DATA_URL, { cache: "no-store" });
-      if (!r.ok) throw new Error(`Failed to load ${DATA_URL} (${r.status})`);
-      const assets = await r.json();
-
-      assetIndex.clear();
-      for (const row of assets) {
-        const tag = normalizeTag(row[TAG_FIELD]);
-        if (tag) assetIndex.set(tag, row);
-      }
-      return assets.length;
-    }
-
-    async function startScanner() {
-      const status = document.getElementById("scanStatus");
-      status.textContent = "Loading data...";
-
-      const count = await loadData();
-      status.textContent = `Data loaded: ${count} assets. Starting camera...`;
-
-      const html5QrCode = new Html5Qrcode("reader");
-      const config = {
-        fps: 10,
-        qrbox: { width: 250, height: 250 },
-        videoConstraints: { facingMode: "environment" } // rear camera on phones
-      };
-
-      await html5QrCode.start(
-        config.videoConstraints,
-        config,
-        (decodedText) => {
-          const d = normalizeTag(decodedText);
-          if (d && d !== lastDecoded) {
-            status.textContent = `Scanned: ${d}`;
-            lookup(d);
-          }
-        },
-        () => {} // ignore per-frame scan errors
-      );
-
-      status.textContent = "Camera started. Scan a QR code.";
-    }
-
-    document.getElementById("btnFind").addEventListener("click", () => {
-      lookup(document.getElementById("manualTag").value);
-    });
-
-    document.getElementById("btnClear").addEventListener("click", () => {
-      lastDecoded = "";
-      document.getElementById("manualTag").value = "";
-      renderResult(null, "");
-      document.getElementById("scanStatus").textContent = "";
-    });
-
-    (async () => {
-      try {
-        await startScanner();
-      } catch (e) {
-        document.getElementById("scanStatus").innerHTML =
-          `<span class="err"><b>Error:</b> ${escapeHtml(String(e.message || e))}</span>
-           <div class="muted">Common causes: not hosting on HTTPS, assets.json missing/invalid, or camera permission denied.</div>`;
-      }
-    })();
-  </script>
+  <footer class="wrap muted small">
+    <div>Data source: <span class="mono">data.json</span> (replace it to update records).</div>
+  </footer>
 </body>
 </html>
